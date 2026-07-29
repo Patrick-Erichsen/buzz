@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 use tauri::AppHandle;
 
@@ -19,6 +20,14 @@ pub(in crate::managed_agents) use path::build_augmented_path;
 pub(crate) use path::compose_path_entries;
 pub(crate) use path::should_skip_claude_executable;
 pub(crate) use path::should_use_inherited;
+
+const OPENCLAW_NODE_STATE_DIR_ENV: &str = "BUZZ_ACP_OPENCLAW_NODE_STATE_DIR";
+
+fn openclaw_node_state_dir(base_dir: &Path, runtime_key: &ManagedAgentRuntimeKey) -> PathBuf {
+    base_dir
+        .join("openclaw-nodes")
+        .join(runtime_key.runtime_id())
+}
 
 mod metadata;
 pub(crate) use metadata::{
@@ -565,6 +574,7 @@ pub fn spawn_agent_child(
         login_shell_path(),
         nvm_bin,
     );
+    let runtime_meta = known_acp_runtime(effective_command);
 
     let mut command = std::process::Command::new(&resolved_acp_command);
     if let Some(home) = super::default_agent_workdir() {
@@ -582,6 +592,12 @@ pub fn spawn_agent_child(
     command.env("BUZZ_ACP_LAZY_POOL", if lazy { "true" } else { "false" });
     command.env("BUZZ_ACP_AGENT_COMMAND", &resolved_agent_command);
     command.env("BUZZ_ACP_AGENT_ARGS", agent_args.join(","));
+    command.env_remove(OPENCLAW_NODE_STATE_DIR_ENV);
+    if runtime_meta.is_some_and(|runtime| runtime.id == "openclaw") {
+        let node_state_dir =
+            openclaw_node_state_dir(&super::managed_agents_base_dir(app)?, &runtime_key);
+        command.env(OPENCLAW_NODE_STATE_DIR_ENV, node_state_dir);
+    }
     match &resolved_mcp_command {
         Some(mcp_cmd) => {
             command.env("BUZZ_ACP_MCP_COMMAND", mcp_cmd);
@@ -592,7 +608,6 @@ pub fn spawn_agent_child(
     }
     // Enable MCP hook tools (_Stop, _PostCompact) for agents that need them.
     // Uses "*" because build_mcp_servers() hard-codes the server name to "buzz-mcp".
-    let runtime_meta = known_acp_runtime(effective_command);
     if runtime_meta.is_some_and(|r| r.mcp_hooks) {
         command.env("MCP_HOOK_SERVERS", "*");
     }

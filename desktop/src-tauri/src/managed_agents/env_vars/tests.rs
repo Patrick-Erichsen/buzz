@@ -172,6 +172,13 @@ fn reserved_keys_include_code_execution_surface() {
 }
 
 #[test]
+fn reserved_keys_include_openclaw_node_state_handoff() {
+    assert!(is_reserved_env_key("BUZZ_ACP_OPENCLAW_NODE_STATE_DIR"));
+    let agent = map(&[("BUZZ_ACP_OPENCLAW_NODE_STATE_DIR", "/tmp/imposter")]);
+    assert!(merged_user_env(&BTreeMap::new(), &agent).is_empty());
+}
+
+#[test]
 fn reserved_keys_include_relay_url() {
     // Overriding the relay URL could redirect the agent to an
     // attacker-controlled relay.

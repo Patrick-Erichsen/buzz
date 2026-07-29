@@ -1607,14 +1607,7 @@ const PRESET_HARNESSES: &[PresetHarness] = &[
         command: "openclaw",
         args: &["acp"],
         install_instructions_url: "https://docs.openclaw.ai/start/getting-started",
-        install_hint: "Buzz talks to OpenClaw through its ACP mode (openclaw acp), which relies on the OpenClaw Gateway daemon. Follow the setup guide to install both.\n\n\
-            ⚠️  Execution-locus note: `openclaw acp` runs tools inside the \
-            OpenClaw Gateway daemon, not in the Desktop process. \
-            Desktop-injected BUZZ_* env vars are visible to the `openclaw` \
-            harness process itself, but do NOT automatically reach the \
-            Gateway's execution environment. If your tools or agent logic \
-            needs BUZZ_* credentials at execution time, set them on the \
-            Gateway's own environment separately.",
+        install_hint: "Buzz talks to OpenClaw through `openclaw acp` and a companion authenticated node. Keep the OpenClaw Gateway running. In its Devices page, approve the companion's device pairing and then its command-surface pairing. Buzz credentials stay local to the companion node and are not copied into the Gateway.",
         underlying_cli: None,
     },
 ];

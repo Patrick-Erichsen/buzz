@@ -71,6 +71,9 @@ pub(crate) const RESERVED_ENV_KEYS: &[&str] = &[
     "BUZZ_ACP_AGENT_COMMAND",
     "BUZZ_ACP_AGENT_ARGS",
     "BUZZ_ACP_MCP_COMMAND",
+    // OpenClaw node ownership: Desktop derives one private node state root per
+    // managed runtime. User or ambient values must not merge identities.
+    "BUZZ_ACP_OPENCLAW_NODE_STATE_DIR",
     // Security gates: respond-to mode + allowlist + legacy owner-only
     // fallback. Overriding would make the running agent's gate diverge
     // from the saved/UI-visible settings.

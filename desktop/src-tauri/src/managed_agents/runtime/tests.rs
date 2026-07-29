@@ -518,6 +518,28 @@ fn non_persona_agent_never_drifts() {
 use super::runtime_metadata_env_vars;
 
 #[test]
+fn openclaw_node_state_is_unique_per_managed_agent_and_relay() {
+    let base = std::path::Path::new("/tmp/buzz-agents");
+    let first =
+        crate::managed_agents::ManagedAgentRuntimeKey::new("a".repeat(64), "wss://relay.example")
+            .unwrap();
+    let second =
+        crate::managed_agents::ManagedAgentRuntimeKey::new("b".repeat(64), "wss://relay.example")
+            .unwrap();
+    let other_relay =
+        crate::managed_agents::ManagedAgentRuntimeKey::new("a".repeat(64), "wss://other.example")
+            .unwrap();
+
+    let first_path = super::openclaw_node_state_dir(base, &first);
+    assert_ne!(first_path, super::openclaw_node_state_dir(base, &second));
+    assert_ne!(
+        first_path,
+        super::openclaw_node_state_dir(base, &other_relay)
+    );
+    assert!(first_path.starts_with(base.join("openclaw-nodes")));
+}
+
+#[test]
 fn runtime_metadata_env_vars_injects_model_and_provider() {
     let vars = runtime_metadata_env_vars(
         Some("GOOSE_MODEL"),
