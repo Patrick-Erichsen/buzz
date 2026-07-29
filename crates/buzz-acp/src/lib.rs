@@ -5,6 +5,7 @@ mod config;
 mod engram_fetch;
 mod filter;
 mod observer;
+mod openclaw_node;
 mod pool;
 mod pool_lifecycle;
 mod queue;
@@ -36,6 +37,7 @@ use config::{
 use filter::SubscriptionRule;
 use futures_util::FutureExt;
 use nostr::{PublicKey, ToBech32};
+use openclaw_node::OpenClawNodeCompanion;
 use pool::{
     AgentPool, ControlSignal, IdleSwitchResult, OwnedAgent, PromptContext, PromptOutcome,
     PromptResult, PromptSource, SessionState, TimeoutKind,
@@ -1292,6 +1294,11 @@ async fn tokio_main() -> Result<()> {
         return setup_mode::run_setup_listener(config, payload).await;
     }
 
+    let openclaw_node = OpenClawNodeCompanion::start_if_configured(&config).await?;
+    let openclaw_node_id = openclaw_node
+        .as_ref()
+        .map(|companion| companion.device_id().to_string());
+
     tracing::info!("buzz-acp starting: {}", config.summary());
 
     let observer = config
@@ -1534,6 +1541,7 @@ async fn tokio_main() -> Result<()> {
         dedup_mode: config.dedup_mode,
         system_prompt: config.system_prompt.clone(),
         session_title: config.session_title.clone(),
+        exec_node_id: openclaw_node_id,
         team_instructions: config.team_instructions.clone(),
         base_prompt: if config.no_base_prompt {
             None
@@ -2718,6 +2726,10 @@ async fn tokio_main() -> Result<()> {
     // Graceful relay shutdown — sends WebSocket close frame and waits up to 5s
     // for the background task to finish, rather than aborting immediately (#40).
     relay.shutdown().await;
+
+    if let Some(companion) = openclaw_node {
+        companion.shutdown().await;
+    }
 
     tracing::info!("buzz-acp stopped");
     Ok(())

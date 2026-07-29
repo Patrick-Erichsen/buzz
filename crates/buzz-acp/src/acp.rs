@@ -738,6 +738,28 @@ impl AcpClient {
         .await
     }
 
+    /// Send a setup directive without OpenClaw's working-directory prefix.
+    ///
+    /// OpenClaw treats `prefixCwd` as optional ACP metadata; other adapters
+    /// ignore the unknown member. Without this override, the prefix remains
+    /// after `/exec` is stripped and starts an unintended model turn.
+    pub async fn session_prompt_directive_with_idle_timeout(
+        &mut self,
+        session_id: &str,
+        prompt_text: &str,
+        idle_timeout: std::time::Duration,
+        max_duration: std::time::Duration,
+    ) -> Result<StopReason, AcpError> {
+        self.session_prompt_blocks_with_idle_timeout_inner(
+            session_id,
+            std::slice::from_ref(&prompt_text),
+            idle_timeout,
+            max_duration,
+            Some(serde_json::json!({ "prefixCwd": false })),
+        )
+        .await
+    }
+
     /// Like [`session_prompt_with_idle_timeout`](Self::session_prompt_with_idle_timeout),
     /// but sends each entry in `prompt_blocks` as a separate text content block.
     ///
@@ -751,7 +773,28 @@ impl AcpClient {
         idle_timeout: std::time::Duration,
         max_duration: std::time::Duration,
     ) -> Result<StopReason, AcpError> {
-        let params = build_prompt_params(session_id, prompt_blocks);
+        self.session_prompt_blocks_with_idle_timeout_inner(
+            session_id,
+            prompt_blocks,
+            idle_timeout,
+            max_duration,
+            None,
+        )
+        .await
+    }
+
+    async fn session_prompt_blocks_with_idle_timeout_inner(
+        &mut self,
+        session_id: &str,
+        prompt_blocks: &[&str],
+        idle_timeout: std::time::Duration,
+        max_duration: std::time::Duration,
+        meta: Option<serde_json::Value>,
+    ) -> Result<StopReason, AcpError> {
+        let mut params = build_prompt_params(session_id, prompt_blocks);
+        if let Some(meta) = meta {
+            params["_meta"] = meta;
+        }
         let hard_deadline = tokio::time::Instant::now() + max_duration;
         self.current_hard_deadline = Some(hard_deadline);
 

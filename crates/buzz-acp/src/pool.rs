@@ -511,6 +511,9 @@ pub struct PromptContext {
     /// Sanitized title for each new ACP session, sent as `_meta.sessionTitle`
     /// on `session/new`. Never part of the prompt.
     pub session_title: Option<String>,
+    /// Exact OpenClaw node device ID for session-local exec routing. The node
+    /// keeps Buzz credentials locally; only this public identity crosses ACP.
+    pub exec_node_id: Option<String>,
     pub team_instructions: Option<String>,
     pub heartbeat_prompt: Option<String>,
     /// Base prompt content, or `None` if `--no-base-prompt` was passed.
@@ -816,6 +819,10 @@ const CONTROL_CANCEL_GRACE: Duration = Duration::from_secs(5);
 /// Timeout for permission-mode requests (`session/set_config_option` with `configId: "mode"`).
 const PERMISSION_MODE_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// OpenClaw handles `/exec` as a local session directive without invoking the
+/// model. Keep setup bounded so an unhealthy Gateway cannot stall the harness.
+const EXEC_NODE_BIND_TIMEOUT: Duration = Duration::from_secs(15);
+
 /// Placeholder [`fetch_channel_info`] substitutes when a channel's metadata
 /// event carries no `name` tag. Not a real channel name — consumers that need
 /// an identifying name must treat it as absent.
@@ -998,7 +1005,35 @@ async fn create_session_and_apply_model(
         apply_permission_mode(&mut agent.acp, &resp.session_id, &ctx.permission_mode).await?;
     }
 
+    if let Some(device_id) = ctx.exec_node_id.as_deref() {
+        let command = exec_node_binding_command(device_id);
+        let stop_reason = agent
+            .acp
+            .session_prompt_directive_with_idle_timeout(
+                &resp.session_id,
+                &command,
+                EXEC_NODE_BIND_TIMEOUT,
+                EXEC_NODE_BIND_TIMEOUT,
+            )
+            .await?;
+        if stop_reason != StopReason::EndTurn {
+            return Err(AcpError::Protocol(format!(
+                "OpenClaw node binding ended with unexpected stop reason {stop_reason:?}"
+            )));
+        }
+        tracing::info!(
+            target: "pool::session",
+            node = device_id,
+            session = %resp.session_id,
+            "bound OpenClaw ACP session to Buzz-managed node"
+        );
+    }
+
     Ok(resp.session_id)
+}
+
+fn exec_node_binding_command(device_id: &str) -> String {
+    format!("/exec host=node node={device_id}")
 }
 
 /// Send the appropriate ACP model-switch request with a timeout.
@@ -3749,6 +3784,60 @@ mod tests {
     use nostr::{EventBuilder, Keys, Kind, Tag, Timestamp};
     use serde_json::json;
 
+    #[tokio::test]
+    async fn new_openclaw_session_is_bound_to_the_exact_companion_device_id() {
+        let capture = std::env::temp_dir().join(format!(
+            "buzz-openclaw-binding-{}.json",
+            uuid::Uuid::new_v4()
+        ));
+        let capture_arg = capture.to_string_lossy().replace('\'', "'\\''");
+        let script = format!(
+            r#"
+            read -r _NEW
+            echo '{{"jsonrpc":"2.0","id":0,"result":{{"sessionId":"ses_openclaw"}}}}'
+            read -r BIND
+            printf '%s' "$BIND" > '{capture_arg}'
+            echo '{{"jsonrpc":"2.0","id":1,"result":{{"stopReason":"end_turn"}}}}'
+            sleep 1
+            "#
+        );
+        let acp = AcpClient::spawn("bash", &["-c".into(), script], &[], false)
+            .await
+            .unwrap();
+        let mut agent = OwnedAgent {
+            index: 0,
+            acp,
+            state: SessionState::default(),
+            model_capabilities: None,
+            desired_model: None,
+            model_overridden: false,
+            agent_name: "openclaw".into(),
+            goose_system_prompt_supported: None,
+            protocol_version: 2,
+        };
+        let device_id = "c".repeat(64);
+        let mut ctx = make_prompt_context_no_owner();
+        ctx.exec_node_id = Some(device_id.clone());
+
+        let session_id = create_session_and_apply_model(&mut agent, &ctx, None, None, None)
+            .await
+            .unwrap();
+        assert_eq!(session_id, "ses_openclaw");
+        let request: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&capture).unwrap()).unwrap();
+        assert_eq!(request["method"], "session/prompt");
+        assert_eq!(request["params"]["sessionId"], "ses_openclaw");
+        assert_eq!(request["params"]["prompt"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            request["params"]["prompt"][0]["text"],
+            format!("/exec host=node node={device_id}")
+        );
+        assert_eq!(request["params"]["_meta"]["prefixCwd"], false);
+
+        agent.acp.shutdown().await;
+        std::fs::remove_file(capture).unwrap();
+    }
+
     // These pin the initial_message dispatch path (run_prompt_task, ~line 855):
     // a legacy agent WITH a base_prompt must get [Base] prepended to the user
     // message. This is the exact regression that shipped in the round-2 bug.
@@ -5380,6 +5469,7 @@ mod tests {
             dedup_mode: DedupMode::Drop,
             system_prompt: None,
             session_title: None,
+            exec_node_id: None,
             team_instructions: None,
             heartbeat_prompt: None,
             base_prompt: None,
