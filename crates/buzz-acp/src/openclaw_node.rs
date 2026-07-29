@@ -65,12 +65,7 @@ impl OpenClawNodeCompanion {
         display_name: String,
         buzz_env: Vec<(OsString, OsString)>,
     ) -> Result<Self> {
-        std::fs::create_dir_all(&state_dir).with_context(|| {
-            format!(
-                "failed to create OpenClaw node state directory {}",
-                state_dir.display()
-            )
-        })?;
+        create_private_state_dir(&state_dir)?;
 
         // Resolve this before setting the private node state directory. The ACP
         // bridge and node must read the same Gateway config while keeping node
@@ -132,6 +127,40 @@ impl OpenClawNodeCompanion {
             let _ = task.await;
         }
     }
+}
+
+fn create_private_state_dir(state_dir: &Path) -> Result<()> {
+    std::fs::create_dir_all(state_dir).with_context(|| {
+        format!(
+            "failed to create OpenClaw node state directory {}",
+            state_dir.display()
+        )
+    })?;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        // This directory owns the node identity, pairing token, and approvals.
+        // Do not let a permissive process umask expose that authentication state.
+        let mut permissions = std::fs::metadata(state_dir)
+            .with_context(|| {
+                format!(
+                    "failed to inspect OpenClaw node state directory {}",
+                    state_dir.display()
+                )
+            })?
+            .permissions();
+        permissions.set_mode(0o700);
+        std::fs::set_permissions(state_dir, permissions).with_context(|| {
+            format!(
+                "failed to secure OpenClaw node state directory {}",
+                state_dir.display()
+            )
+        })?;
+    }
+
+    Ok(())
 }
 
 impl Drop for OpenClawNodeCompanion {
@@ -622,6 +651,10 @@ esac
         .await
         .unwrap();
         assert_eq!(companion.device_id(), device_id);
+        assert_eq!(
+            std::fs::metadata(&state_dir).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
 
         wait_until(Duration::from_secs(5), || line_count(&runs) >= 2).await;
         let observed = std::fs::read_to_string(&marker).unwrap();
